@@ -10,12 +10,14 @@ namespace SailDamage
     {
         public const string Guid = "kap.saildamage";
         public const string Name = "Sail Damage";
-        public const string Version = "1.0.4";
+        public const string Version = "1.0.5";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<float> OverloadStart;
         internal static ConfigEntry<float> OverloadFull;
         internal static ConfigEntry<float> OverloadRate;
+        internal static ConfigEntry<float> OverloadRateCap;
+        internal static ConfigEntry<bool> SleepDamage;
         internal static ConfigEntry<float> SwingSafe;
         internal static ConfigEntry<float> SwingFull;
         internal static ConfigEntry<float> SwingMaxDamage;
@@ -51,6 +53,14 @@ namespace SailDamage
                 "Pressure at which overload damage reaches OverloadRate.");
             OverloadRate = Config.Bind("Damage", "OverloadRate", 0.01f,
                 "Damage per second (1 = torn) at OverloadFull pressure, linear from OverloadStart.");
+            OverloadRateCap = Config.Bind("Damage", "OverloadRateCap", 0.03f,
+                "Most damage per second overload does, however strong the wind (0 = no limit). Vanilla storms stay below " +
+                "it (pressure 53 gives 0.014); it matters with storm mods such as Realistic Storms. 0.03 tears a set sail " +
+                "in about half a minute.");
+            SleepDamage = Config.Bind("Damage", "SleepDamage", false,
+                "Overload tears set sails while you sleep on board. Off: no damage while asleep, and the storm bell " +
+                "(Warning / StormBell) wakes you when the wind gets too strong for the set sails. Sail swing hits never " +
+                "count while asleep (the game's sleep physics is too coarse for them).");
             SwingSafe = Config.Bind("Damage", "SwingSafe", 120f,
                 "Hinge speed in deg/s below which a sail stopping at its limit does no damage. Hauled sheets gave 66.");
             SwingFull = Config.Bind("Damage", "SwingFull", 400f,

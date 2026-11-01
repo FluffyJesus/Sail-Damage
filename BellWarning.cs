@@ -97,8 +97,8 @@ namespace SailDamage
             }
         }
 
-        // Asleep on board while a set sail tears: the bell wakes you (Кэп, 1.0.0). Only when sails really tear, not for
-        // a storm over furled canvas, and not again for WakeCooldownHours of game time after it woke you.
+        // Asleep on board while a set sail tears (or would tear, with SleepDamage off): the bell wakes you (Кэп, 1.0.0).
+        // Not for a storm over furled canvas, and not again for WakeCooldownHours of game time after it woke you.
         private void WakeIfTearing()
         {
             if (!GameState.sleeping || !GameState.eyesFullyClosed || Sleep.instance == null || Sun.sun == null ||
@@ -113,7 +113,9 @@ namespace SailDamage
                 source.PlayOneShot(clip, Plugin.BellVolume.Value);
             nextRing = Time.unscaledTime + Random.Range(Plugin.BellMinInterval.Value, Plugin.BellMaxInterval.Value);
             Sleep.instance.WakeUp();
-            PressureLogger.Instance?.ShowMessage("The storm bell woke you: the sails are tearing!");
+            PressureLogger.Instance?.ShowMessage(Plugin.SleepDamage.Value
+                ? "The storm bell woke you: the sails are tearing!"
+                : "The storm bell woke you: the wind is too strong for the set sails!");
         }
 
         private static float MaxFullPressure(Transform boat)
