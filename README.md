@@ -175,11 +175,17 @@ All settings are in `BepInEx/config/kap.saildamage.cfg`.
 | Section | Setting | Default | What it does |
 |---|---|---|---|
 | Damage | `OverloadStart` | 25 | Sail pressure above which overload damage starts. Normal wind gives about 14-22, a storm 25-53. |
+| Damage | `OverloadSmoothing` | 15 | Seconds over which pressure is averaged for damage and the bell, so gusts pass (0 = raw pressure). |
+| Damage | `OverloadInstant` | 1.4 | Multiple of `OverloadStart` (1.4 × 25 = 35) above which full-sail pressure counts at once, without averaging. Gusts reach at most 1.33× the wind, so keep it above that (0 = always averaged). |
 | Damage | `OverloadFull` | 45 | Pressure at which overload damage reaches `OverloadRate`. |
 | Damage | `OverloadRate` | 0.01 | Damage per second at `OverloadFull` (0.01 = 1% per second). |
+| Damage | `OverloadRateCap` | 0.03 | The fastest overload can tear, however strong the wind (0 = no limit). Vanilla storms stay below it; with storm mods such as Realistic Storms lower it, or raise `OverloadStart`. |
+| Damage | `SleepDamage` | false | Let overload tear set sails while you sleep on board. |
 | Damage | `SwingSafe` | 120 | Swing speed (degrees per second) below which a sail stopping at its sheet takes no damage. |
 | Damage | `SwingFull` | 400 | Swing speed at which one hit does `SwingMaxDamage`. |
 | Damage | `SwingMaxDamage` | 0.25 | Damage of one hit at `SwingFull`. |
+| Damage | `StaysailSwingDamage` | 1 | Swing hit damage multiplier for staysails and jibs only, 0–3 (0 = no swing hits for them). |
+| Damage | `ForeAftSwingDamage` | 1 | The same multiplier for the other fore-and-aft sails (gaff, lateen, junk…), 0–3. |
 | Damage | `JunkMinHealth` | 0.25 | Junk and fin sails never drop below this health. |
 | Damage | `ThrustLoss` | 1 | How much thrust is lost per unit of damage (1 = a torn sail gives nothing). |
 | Visual | `ShowHoles` | true | Draw holes in damaged sails. |
@@ -192,8 +198,36 @@ All settings are in `BepInEx/config/kap.saildamage.cfg`.
 | Warning | `StormBell` | true | Ring the storm bell. |
 | Warning | `BellVolume` | 0.8 | Bell volume, 0 to 1. |
 | Warning | `BellMinInterval` / `BellMaxInterval` | 30 / 60 | Pause between rings, in seconds. |
+| Warning | `BellHysteresis` | 3 | The bell stops only when the averaged pressure falls this far below `OverloadStart`. |
 | Warning | `OverloadMessages` | false | Also show a text line for every percent of overload damage. |
-| Debug | `TestKeys` | false | Test keys: **F9** +10% damage to every set sail, **Shift+F9** mend all sails, **F6** a bolt of sailcloth into your hands, **F8** log sail pressure, **F10** log how sails are drawn. |
+| Debug | `TestKeys` | false | Test keys: **F9** +10% damage to every set sail, **Shift+F9** mend all sails, **F6** a bolt of sailcloth into your hands, **F8** log sail pressure, **F10** log how sails are drawn, **F2** / **F3** test wind for 5 minutes, borderline / storm, with a pressure readout on screen (**Shift** ends it). |
+| Debug | `VerboseLog` | false | Write details of damage, holes, mending, the shipyard and saving to `BepInEx/LogOutput.log`, for bug reports. Warnings and errors are always written. |
+
+### What the numbers mean
+
+**Pressure** (`OverloadStart`, `OverloadFull`, `OverloadInstant`) is the game's own wind force on a sail, the number it uses to push your boat. It is not knots or any real unit. It grows in a straight line with the wind the sail feels (true wind minus your boat's speed), and it is higher for:
+
+- sails set high: the game gives a sail 0.8× the wind at the waterline and up to 1.4× at 22 m, so topsails take the most;
+- sails across the wind; close-hauled, and in the shadow of other sails, they take less;
+- sails set full: a sail reefed to half takes half the pressure.
+
+Rough guide from test sails, every sail set full: the game's wind 19-24 gives pressure 14-22, a storm (wind 33-47) gives 27-53. The mod compares the limit with the pressure averaged over `OverloadSmoothing` seconds, so a gust alone does not tear sails.
+
+**Damage** is 0 for a whole sail and 1 for a torn one (0.25 = 25%). With the defaults overload tears at:
+
+| Averaged pressure | Damage per second | A full sail torn in |
+|---|---|---|
+| 25 or less | none | never |
+| 30 | 0.0025 (0.25%/s) | about 7 minutes |
+| 35 | 0.005 | about 3.5 minutes |
+| 45 | 0.01 | under 2 minutes |
+| 85 and more | 0.03 (`OverloadRateCap`) | about 30 seconds |
+
+In between it is a straight line: `OverloadRate × (pressure − OverloadStart) / (OverloadFull − OverloadStart)`.
+
+**Swing speed** (`SwingSafe`, `SwingFull`) is how fast the sail turns on its hinge, in degrees per second, just before it stops at the end of its sheet. A hauled sheet gives about 66, a fully eased gaff or jib about 250 in a fresh wind, an uncontrolled gybe in strong wind about 320. A hit does `SwingMaxDamage × t²`, where t goes from 0 at `SwingSafe` to 1 at `SwingFull`, times how far the sail is set and the sail type's multiplier. With the defaults a 250°/s slam does about 5%, a 320°/s gybe about 13%.
+
+**Multipliers** (`StaysailSwingDamage`, `ForeAftSwingDamage`, `OverloadInstant`): 1 = as is, 2 = double, 0 = off.
 
 ---
 
