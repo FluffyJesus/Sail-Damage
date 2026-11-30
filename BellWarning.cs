@@ -6,9 +6,8 @@ using UnityEngine.Networking;
 namespace SailDamage
 {
     // Storm warning: a ship's bell every 30-60 s while the wind could tear a set sail, instead of text on screen.
-    // "Could tear" = full-sail pressure above OverloadStart for any sail of the boat you are on. Sail.appliedWindForce
-    // already includes max(0.015, currentUnroll), so dividing it back out gives the pressure the sail would take
-    // set (wind angle and height included), furled sails too.
+    // "Could tear" = full-sail pressure above OverloadStart for any sail of the boat you are on, as overload counts it
+    // (DamageModel.OverloadPressure: averaged over gusts, raw above OverloadInstant).
     public class BellWarning : MonoBehaviour
     {
         private const string FileName = "ship-bell";
@@ -22,6 +21,9 @@ namespace SailDamage
         private float checkTimer;
         private float nextRing;
         private bool storm;
+
+        /// <summary>The bell sees a storm now (TestWind shows it).</summary>
+        internal static bool Storm;
 
         private IEnumerator Start()
         {
@@ -80,15 +82,19 @@ namespace SailDamage
 
             Transform boat = GameState.currentBoat;
             float pressure = boat != null ? MaxFullPressure(boat) : 0f;
-            bool now = pressure > Plugin.OverloadStart.Value;
+            // Hysteresis: the storm is over only well below the line where it began, or the bell would flick on and
+            // off with the averaged pressure hovering at OverloadStart.
+            float line = storm ? Plugin.OverloadStart.Value - Mathf.Max(0f, Plugin.BellHysteresis.Value)
+                               : Plugin.OverloadStart.Value;
+            bool now = pressure > line;
+            // A new storm rings at once only if the last ring's pause is over: gusts flick the pressure across
+            // OverloadStart every second or two, and resetting the schedule on each crossing rang the bell that often
+            // whatever BellMinInterval said (player report, 1.0.6).
             if (now && !storm)
-            {
                 Plugin.Debug($"BELL storm: full-sail pressure {pressure:F1} > {Plugin.OverloadStart.Value:F1}");
-                nextRing = Time.unscaledTime; // ring at once when the storm starts
-            }
             else if (!now && storm)
                 Plugin.Debug($"BELL storm over: full-sail pressure {pressure:F1}");
-            storm = now;
+            storm = Storm = now;
 
             if (storm && Time.unscaledTime >= nextRing)
             {
@@ -121,13 +127,15 @@ namespace SailDamage
         private static float MaxFullPressure(Transform boat)
         {
             float max = 0f;
+            DamageModel model = DamageModel.Instance;
             foreach (Sail sail in DamageModel.BoatSails(boat))
             {
                 if (sail.shipRigidbody == null)
                     continue;
                 // A furled sail's pressure is 1.5% of the set one, so its noise is magnified 66x; still within the
-                // 9-19 range the first log gave for furled sails in wind 19 (notes/game-code.md).
-                float p = sail.appliedWindForce / Mathf.Max(0.015f, sail.currentUnroll);
+                // 9-19 range the first log gave for furled sails in wind 19 (notes/game-code.md). The same pressure
+                // overload counts: averaged over gusts, raw above OverloadInstant.
+                float p = model != null ? model.OverloadPressure(sail) : DamageModel.FullPressure(sail);
                 if (p > max)
                     max = p;
             }

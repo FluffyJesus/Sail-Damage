@@ -82,6 +82,7 @@ namespace SailDamage
                     continue;
                 line.Append(" | ").Append(sail.sailName)
                     .Append(" P=").Append(F(sail.appliedWindForce))
+                    .Append(" fullAvg=").Append(F(DamageModel.Instance != null ? DamageModel.Instance.AveragePressure(sail) : DamageModel.FullPressure(sail)))
                     .Append(" fwd=").Append(F(Forward(sail)))
                     .Append(" side=").Append(F(Sideway(sail)))
                     .Append(" unroll=").Append(F(sail.currentUnroll))

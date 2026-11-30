@@ -81,6 +81,19 @@ namespace SailDamage
                 return;
             }
 
+            refreshTimer -= Time.fixedDeltaTime;
+            if (refreshTimer <= 0f)
+            {
+                refreshTimer = 1f;
+                Transform boat = GameState.currentBoat != null ? GameState.currentBoat : GameState.lastBoat;
+                sails = BoatSails(boat);
+                ForgetGoneSails();
+            }
+            // Averages run while settling and asleep too: the bell reads them.
+            foreach (Sail sail in sails)
+                if (sail != null && sail.shipRigidbody != null)
+                    UpdatePressure(sail);
+
             // Asleep the game runs 16 times faster in physics steps 10 times longer (Sleep.StartSleepTimeWarp): the
             // hinge speeds jump and every jump looked like a hit (Кэп, 1.0.5). Overload only with SleepDamage on.
             bool asleep = GameState.sleeping;
@@ -91,14 +104,6 @@ namespace SailDamage
                 settle -= Time.fixedDeltaTime;
                 lastSpeed.Clear();
                 return;
-            }
-
-            refreshTimer -= Time.fixedDeltaTime;
-            if (refreshTimer <= 0f)
-            {
-                refreshTimer = 1f;
-                Transform boat = GameState.currentBoat != null ? GameState.currentBoat : GameState.lastBoat;
-                sails = BoatSails(boat);
             }
 
             foreach (Sail sail in sails)
@@ -120,12 +125,61 @@ namespace SailDamage
         }
 
         // Overload would damage this sail or one of its set studding sails now.
-        private static bool WouldTear(Sail sail)
+        private bool WouldTear(Sail sail)
         {
-            if (sail.currentUnroll >= 0.04f && sail.appliedWindForce > Plugin.OverloadStart.Value)
+            float full = OverloadPressure(sail);
+            if (sail.currentUnroll >= 0.04f && full * sail.currentUnroll > Plugin.OverloadStart.Value)
                 return true;
-            return StuddingCompat.Present && StuddingFullPressure(sail) > Plugin.OverloadStart.Value &&
+            return StuddingCompat.Present && full > Plugin.OverloadStart.Value &&
                    (StuddingCompat.SetShare(sail, 0) > 0.01f || StuddingCompat.SetShare(sail, 1) > 0.01f);
+        }
+
+        // Full-sail pressure of every sail: its running average over OverloadSmoothing seconds, and what overload works
+        // with (the average, or the raw value while that is above OverloadInstant x OverloadStart). Gusts swing the game's wind by up to
+        // a third every few seconds, and topsails crossed OverloadStart in plain sailing wind on every gust: the bell
+        // rang on and off for a whole trip and players reefed every half minute (player report, 1.0.6).
+        private readonly Dictionary<Sail, float> averageFull = new Dictionary<Sail, float>();
+        private readonly Dictionary<Sail, float> overloadFull = new Dictionary<Sail, float>();
+
+        private void UpdatePressure(Sail sail)
+        {
+            float raw = FullPressure(sail);
+            float tau = Plugin.OverloadSmoothing.Value;
+            if (tau > 0f && averageFull.TryGetValue(sail, out float avg))
+                avg += (raw - avg) * (1f - Mathf.Exp(-Time.fixedDeltaTime / tau));
+            else
+                avg = raw;
+            averageFull[sail] = avg;
+            // A multiple of OverloadStart: gusts reach at most 1.33x the wind, so with 1.4 no gust over an average below
+            // the limit counts at once, whatever OverloadStart is set to.
+            float instant = Plugin.OverloadInstant.Value * Plugin.OverloadStart.Value;
+            overloadFull[sail] = instant > 0f && raw > instant ? Mathf.Max(raw, avg) : avg;
+        }
+
+        /// <summary>
+        /// Full-sail pressure overload counts for this sail (times currentUnroll for the set cloth): averaged over gusts,
+        /// raw above OverloadInstant. The raw value for a sail not tracked yet.
+        /// </summary>
+        internal float OverloadPressure(Sail sail) =>
+            overloadFull.TryGetValue(sail, out float p) ? p : FullPressure(sail);
+
+        /// <summary>Running average of the full-sail pressure (the raw value for a sail not tracked yet).</summary>
+        internal float AveragePressure(Sail sail) =>
+            averageFull.TryGetValue(sail, out float p) ? p : FullPressure(sail);
+
+        private readonly List<Sail> gone = new List<Sail>();
+
+        private void ForgetGoneSails()
+        {
+            gone.Clear();
+            foreach (Sail sail in averageFull.Keys)
+                if (sail == null)
+                    gone.Add(sail);
+            foreach (Sail sail in gone)
+            {
+                averageFull.Remove(sail);
+                overloadFull.Remove(sail);
+            }
         }
 
         // Damage per second at a pressure this far above OverloadStart, at most OverloadRateCap: storm mods such as
@@ -138,9 +192,10 @@ namespace SailDamage
             return cap > 0f ? Mathf.Min(rate, cap) : rate;
         }
 
-        // On a winch studding sails can be set while the sail is furled: appliedWindForce then carries the game's
-        // furled factor (debugYardMult) instead of the unroll, so divide by the same one.
-        private static float StuddingFullPressure(Sail sail)
+        // The pressure the sail would take set full (wind angle and height included), furled sails too: appliedWindForce
+        // carries max(debugYardMult, currentUnroll), so divide by the same one. Studding sails on a winch can be set while
+        // the sail is furled and take this pressure.
+        internal static float FullPressure(Sail sail)
         {
             float yard = Debugger.instance != null ? Debugger.instance.debugYardMult : 0.015f;
             return sail.appliedWindForce / Mathf.Max(yard, sail.currentUnroll, 0.001f);
@@ -150,7 +205,7 @@ namespace SailDamage
         // force that way), and wear in proportion to how far they are set.
         private void ApplyStuddingOverload(Sail sail)
         {
-            float full = StuddingFullPressure(sail);
+            float full = OverloadPressure(sail);
             float excess = full - Plugin.OverloadStart.Value;
             if (excess <= 0f)
                 return;
@@ -264,6 +319,11 @@ namespace SailDamage
 
             float t = Mathf.InverseLerp(Plugin.SwingSafe.Value, Plugin.SwingFull.Value, before);
             float hit = t * t * Plugin.SwingMaxDamage.Value * sail.currentUnroll;
+            hit *= sail.category == SailCategory.staysail
+                ? Plugin.StaysailSwingDamage.Value
+                : Plugin.ForeAftSwingDamage.Value;
+            if (hit <= 0f)
+                return;
             float total = AddDamage(sail, hit);
             lastReported[sail] = total;
 
@@ -276,7 +336,8 @@ namespace SailDamage
         {
             if (sail.currentUnroll < 0.04f)
                 return;
-            float excess = sail.appliedWindForce - Plugin.OverloadStart.Value;
+            float pressure = OverloadPressure(sail) * sail.currentUnroll;
+            float excess = pressure - Plugin.OverloadStart.Value;
             if (excess <= 0f)
                 return;
 
@@ -290,7 +351,7 @@ namespace SailDamage
             if (total - reported >= 0.01f)
             {
                 lastReported[sail] = total;
-                Plugin.Debug($"OVERLOAD {sail.sailName} P={F(sail.appliedWindForce)} total={F(total * 100f)}%");
+                Plugin.Debug($"OVERLOAD {sail.sailName} P={F(pressure)} raw={F(sail.appliedWindForce)} total={F(total * 100f)}%");
                 if (Plugin.OverloadMessages.Value)
                     PressureLogger.Instance?.ShowMessage($"{sail.sailName}: overloaded, damage {total * 100f:F0}%");
             }
